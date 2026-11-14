@@ -1,6 +1,6 @@
 # App Build Guidelines
 
-Rules for coding agents (Claude Code, Cowork, Codex, Copilot CLI, etc.) building apps: design-first workflow, decision escalation, pre-release web checklist, free-tier / AI-credit abuse controls, and agent token economy.
+Rules for coding agents (Claude Code, Cowork, Codex, Copilot CLI, etc.) building apps: design-first workflow, decision escalation, pre-release web checklist, free-tier / AI-credit abuse controls, agent token economy, and modern web platform guidance.
 
 The full rule set is in [app-build-guidelines.md](app-build-guidelines.md). Section 0 explains how an agent should apply it; section 1 lists when each section applies.
 

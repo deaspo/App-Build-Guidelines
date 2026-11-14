@@ -1,6 +1,6 @@
 # App Build Guidelines (agent rules)
 
-Owner: Poly. Version: 2026-11-01.
+Owner: Poly. Version: 2026-11-14.
 Audience: any coding agent (Claude Code, Cowork, Codex, Copilot CLI, etc.).
 
 ## 0. How to apply this file
@@ -37,6 +37,7 @@ paths:
 | 4 Pre-release web checklist | Any public web page/site about to ship or be re-indexed |
 | 5 Free-tier / AI-credit abuse controls | App exposes AI calls (chat, generation) or any metered credit to self-serve signups |
 | 6 Agent token economy | Repeated sessions in the same repo; cost matters |
+| 7 Modern web platform guidance | Writing or changing client-side HTML, CSS or JS (UI, layout, animation, forms, accessibility, Core Web Vitals); not backend, infra or build tooling |
 
 ## 2. Design-first workflow
 
@@ -119,6 +120,7 @@ Execution rule: dispatch 3 read-only subagents (crawling / per-page / site-wide)
 - [ ] Compression (br/gzip), cache headers on static assets with hashed filenames, CDN if traffic is public.
 - [ ] Fonts: `font-display: swap` or optional, preload the primary font, subset.
 - [ ] Third-party scripts: load `defer`/`async`, measure their share of INP; remove unused ones.
+- [ ] If §7 is installed: run its `legacy-scan` on the front-end source and report verified findings (see 7c).
 
 ### 4e. Security and operations (applies to internal apps too)
 
@@ -192,7 +194,39 @@ Applies when: the same repository is worked on across many agent sessions and co
 - [ ] Data lives in `~/.tokeneconomizer`; judge/proposer calls add cost that the reported numbers include.
 - [ ] Independent of the plugin: keep CLAUDE.md under the context budget, use path-scoped rules, `/compact` at milestones, delegate large reads to subagents, and avoid re-reading files already in context.
 
-## 7. Provenance and corrections to the collected tips
+## 7. Modern web platform guidance — GoogleChrome/modern-web-guidance
+
+Applies when: the agent writes or changes client-side HTML, CSS or JS. Inert for backend (SQL, ORMs, API routes), infra (CI/CD, Docker) and build tooling (Vite, tsconfig, ESLint).
+
+Purpose: models default to legacy patterns and heavy JS because training data is full of them. This skill puts curated, Baseline-aware guides (about 200 use cases, 250 platform features) into context when a matching task comes up. Stewarded by the Chrome, Edge, Firefox and MDN teams. CLI code is Apache-2.0, guide content is CC-BY 4.0.
+
+### 7a. Install
+
+- [ ] Prerequisite: Node ≥ 22.
+- [ ] Claude Code: `/plugin marketplace add GoogleChrome/modern-web-guidance`, `/plugin install modern-web-guidance@googlechrome`, then in `/plugin` select the GoogleChrome marketplace and enable auto-update, then `/reload-plugins`. Copilot CLI uses the same two `/plugin` commands.
+- [ ] Codex: `codex plugin marketplace add GoogleChrome/modern-web-guidance`, `codex plugin add modern-web-guidance@googlechrome`.
+- [ ] Other agents: `npx modern-web-guidance@latest install` (interactive wizard; `--choose` to select packs: `modern-web-guidance`, `chrome-extensions`). Update with `npx modern-web-guidance@latest update`.
+- [ ] Permissions: allowlist exactly `npx -y modern-web-guidance@latest *` (or `pnpx modern-web-guidance@latest *`), never bare `npx *`. On Windows the command is `npx.cmd`. The first run needs network; retry with `npx --offline` if it hangs offline.
+
+### 7b. Use
+
+- [ ] Search before writing UI code: `npx -y modern-web-guidance@latest search "<2–5 word capability>"`, one capability per query, no framework or app names (e.g. `"light dismiss dialog"`, not `"close React settings modal"`). Then `retrieve "<id>"` and check the implementation against the guide before reporting done.
+- [ ] Browser support policy: guides assume Baseline Widely available is safe without fallbacks and require fallbacks for anything newer. If the project targets something else (older Safari, Electron/Tauri, no polyfills), write one `**Browser Support:**` line in CLAUDE.md/AGENTS.md. If the project has none and a guide's fallback is in question, ask the user once and record the answer there.
+- [ ] Origin Trial and volatile (single-engine, < 3 months old) features are gated on `retrieve`. Unlock only on the user's explicit request, via `.mwgrc` in the project root (`"allowOriginTrials": true`, `"allowVolatileFeatures": true`). The agent never sets these on its own.
+- [ ] The skill adds a `### Modern Web Guidance` section to the reply, citing which guides shaped the code. Keep it; it is the evidence trail §0 asks for.
+
+### 7c. Modernise existing code
+
+- [ ] Only for a broad modernisation or audit request, or as part of §4d: `npx -y modern-web-guidance@latest legacy-scan <path> --json`.
+- [ ] Check each finding against its `keepWhen`/`dropWhen` rubric; drop false positives (intentional fallbacks, vendor code, lookalikes).
+- [ ] The scan covers about 20 % of the guide catalogue. Zero findings does not mean the code is modern; say so in the report.
+
+### 7d. Telemetry
+
+- [ ] On by default. Google collects install counts, the calling agent's name, retrieved guide IDs and the agent-generated search queries (not raw prompts). Search queries can reveal what a project is building; opt out on client or confidential work.
+- [ ] The only opt-out is `DISABLE_TELEMETRY=1`. Claude Code reads the same variable, and it disables the advisor (§3). Do not set it globally if you rely on the advisor; instead add a project instruction to prefix the calls, e.g. `DISABLE_TELEMETRY=1 npx -y modern-web-guidance@latest search "..."`.
+
+## 8. Provenance and corrections to the collected tips
 
 - FAQ schema: claim "Google stopped showing FAQ rich results in May 2026" is correct; deprecation notice dated 2026-05-08 states the feature stopped appearing from 2026-05-07; docs removed 2026-06-15.
 - "Only use robots.txt and noindex to block pages": incomplete; the two conflict when combined on one URL (see 4a).
@@ -201,9 +235,10 @@ Applies when: the same repository is worked on across many agent sessions and co
 - Advisor: experimental, Anthropic API only, billed at advisor model rates, transcript re-read uncached per call.
 - EGM: real Google repo (Apache-2.0, "not an officially supported Google product"); review step aborts without fresh-subagent support.
 - TokenEconomizer: real Microsoft repo; narrow supported version ranges; savings are self-reported.
+- Modern Web Guidance: real GoogleChrome repo (plugin v1.0.0; skill version 2026_11_09 when checked). The eval uplift (e.g. Claude Code on Opus 5.5: 57 % → 88 % pass on 215 tasks, 2026-11-08) is self-reported, on the authors' own apps and graders. The only telemetry opt-out, `DISABLE_TELEMETRY`, was confirmed in the CLI source (`telemetry/clearcut-logger.ts`).
 - Experience C (Stripe card limit): feasible via `card_fingerprint`; custom Radar rules are plan-gated, a DB-side check is not.
 - Experience D (phone numbers): valid but introduces SMS pumping fraud exposure.
 - Experience F (timeout, require JS, TLS fingerprinting): directionally sound; the timeout tactic is anecdotal.
 - Experience G (game to redeem): friction, not a control.
 
-Sources: https://github.com/github/spec-kit · https://code.claude.com/docs/en/advisor · https://github.com/google/elephant-goldfish-model · https://github.com/microsoft/TokenEconomizer · https://developers.google.com/search/docs/appearance/structured-data/faqpage · https://docs.stripe.com/radar/rules · https://docs.stripe.com/radar/rules/supported-attributes · https://developers.cloudflare.com/turnstile/ · https://code.claude.com/docs/en/memory
+Sources: https://github.com/github/spec-kit · https://code.claude.com/docs/en/advisor · https://github.com/google/elephant-goldfish-model · https://github.com/microsoft/TokenEconomizer · https://developers.google.com/search/docs/appearance/structured-data/faqpage · https://docs.stripe.com/radar/rules · https://docs.stripe.com/radar/rules/supported-attributes · https://developers.cloudflare.com/turnstile/ · https://code.claude.com/docs/en/memory · https://github.com/GoogleChrome/modern-web-guidance · https://github.com/GoogleChrome/modern-web-guidance-src
