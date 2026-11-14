@@ -9,6 +9,7 @@ Audience: any coding agent (Claude Code, Cowork, Codex, Copilot CLI, etc.).
 - [ ] A section's "Applies when" line is the trigger. If the trigger is not met, the section is inert.
 - [ ] Project-level instructions (CLAUDE.md, AGENTS.md, CLAUDE.local.md) override this file where they conflict.
 - [ ] Never report a checklist item as done without evidence (command output, diff, URL response). "Skip (N/A)" with a one-line reason is acceptable; silent omission is not.
+- [ ] Third-party agent tools (§7–§10): know what each sends off the machine (source code, URLs, search queries, usage statistics). On client or confidential projects, turn off optional telemetry, and ask the user before a tool sends source code to a model provider the project has not already approved.
 
 ### Install locations (verified against Claude Code docs, 2026-11)
 
@@ -38,6 +39,9 @@ paths:
 | 5 Free-tier / AI-credit abuse controls | App exposes AI calls (chat, generation) or any metered credit to self-serve signups |
 | 6 Agent token economy | Repeated sessions in the same repo; cost matters |
 | 7 Modern web platform guidance | Writing or changing client-side HTML, CSS or JS (UI, layout, animation, forms, accessibility, Core Web Vitals); not backend, infra or build tooling |
+| 8 Code review and security scanning | Before merging a non-trivial change; before a release; changes touching auth, input handling, secrets or dependencies |
+| 9 Browser verification (chrome-devtools-mcp) | Checking a web UI change in a real browser, measuring performance, or debugging console/network issues |
+| 10 Ad-hoc tunnels (tailcat) | Reaching a local port, shell or files on another machine without a VPN; never for production or CI |
 
 ## 2. Design-first workflow
 
@@ -87,7 +91,7 @@ Execution rule: dispatch 3 read-only subagents (crawling / per-page / site-wide)
 
 ### 4a. Crawlability
 
-- [ ] `curl -A "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"` each main page: title and body text present without JS. Googlebot does render JS, but rendering is queued and many other crawlers (Bing, AI crawlers, link previews) do not; SSR or prerender if the HTML is an empty root.
+- [ ] `curl -A "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"` each main page: title and body text present without JS. Googlebot does render JS, but rendering is queued and many other crawlers (Bing, AI crawlers, link previews) do not; SSR or prerender if the HTML is an empty root. Do not check this with a browser tool (§9): it runs JS and hides an empty root.
 - [ ] Non-existent paths return HTTP 404 (or 410), not 200 with "not found" text. Verify with `curl -o /dev/null -w "%{http_code}" <bad-url>`.
 - [ ] Block admin/login/account pages with `noindex` (meta or `X-Robots-Tag`). Do not also disallow them in `robots.txt`: a page blocked in robots.txt cannot be crawled, so its `noindex` is never seen. Use robots.txt for crawl-budget waste (search result pages, infinite filters), `noindex` for "crawl but don't index".
 - [ ] Navigation uses `<a href>` with real URLs. `onClick` router pushes without an `href` are invisible to crawlers.
@@ -98,7 +102,7 @@ Execution rule: dispatch 3 read-only subagents (crawling / per-page / site-wide)
 
 - [ ] Unique `<title>` (≤ ~60 chars) and `<meta name="description">` (≤ ~155 chars) per page.
 - [ ] `<link rel="canonical">` pointing at the page's own absolute URL, same host and scheme as the final redirect target. A site-wide canonical to the homepage is a defect.
-- [ ] Core Web Vitals (lab, Lighthouse mobile): LCP ≤ 2.5 s, INP ≤ 200 ms, CLS ≤ 0.1. INP replaced FID in March 2024; a checklist that still says FID is stale.
+- [ ] Core Web Vitals (lab, Lighthouse mobile): LCP ≤ 2.5 s, INP ≤ 200 ms, CLS ≤ 0.1. INP replaced FID in March 2024; a checklist that still says FID is stale. A chrome-devtools-mcp performance trace (§9) is an alternative source for the lab numbers.
 - [ ] Images: WebP/AVIF, explicit `width` and `height` (prevents CLS), `alt` text, `loading="lazy"` below the fold, `fetchpriority="high"` on the LCP image.
 - [ ] `<meta name="viewport" content="width=device-width, initial-scale=1">`, `<html lang>`, favicon.
 - [ ] Open Graph + Twitter card meta on shareable pages (title, description, image ≥ 1200×630).
@@ -130,6 +134,7 @@ Execution rule: dispatch 3 read-only subagents (crawling / per-page / site-wide)
 - [ ] Backups and restore tested once for any stateful service.
 - [ ] Dependency audit (`npm audit`, `pip-audit`, `cabal`/`stack` advisories, etc.) with no critical findings.
 - [ ] Rate limiting on auth and form endpoints (see §5 for AI endpoints).
+- [ ] Security scan (§8b) of the release diff, or the whole repo before a first release; no unresolved high or critical findings.
 
 ## 5. Free-tier and AI-credit abuse controls
 
@@ -226,7 +231,68 @@ Purpose: models default to legacy patterns and heavy JS because training data is
 - [ ] On by default. Google collects install counts, the calling agent's name, retrieved guide IDs and the agent-generated search queries (not raw prompts). Search queries can reveal what a project is building; opt out on client or confidential work.
 - [ ] The only opt-out is `DISABLE_TELEMETRY=1`. Claude Code reads the same variable, and it disables the advisor (§3). Do not set it globally if you rely on the advisor; instead add a project instruction to prefix the calls, e.g. `DISABLE_TELEMETRY=1 npx -y modern-web-guidance@latest search "..."`.
 
-## 8. Provenance and corrections to the collected tips
+## 8. Code review and security scanning
+
+Applies when: a non-trivial change is about to merge (8a), or a release is near or a change touches auth, input handling, secrets or dependencies (8b). Both tools filter findings for a human; neither replaces human review or §3's fresh-context result check.
+
+### 8a. Automated code review — alibaba/open-code-review
+
+Diff-based review: deterministic file selection, file bundling and rule matching, with an LLM agent that writes line-level comments. Its built-in rules cover NPE, thread safety, XSS and SQL injection, among others.
+
+- [ ] Prerequisite: Git ≥ 2.41. CLI: `npm install -g @alibaba-group/open-code-review` (command `ocr`).
+- [ ] Claude Code: `/plugin marketplace add alibaba/open-code-review`, `/plugin install open-code-review@open-code-review`. This adds `/open-code-review:review` and `/open-code-review:delegate-review`. Codex: `codex plugin marketplace add alibaba/open-code-review`, then install it from `/plugins`.
+- [ ] Choose the mode on purpose. `review` uses OCR's own provider (`ocr config provider`, `ocr config model`; a separate API key, not your Claude subscription), so diffs go to that provider. `delegate-review` keeps OCR's file selection and rules but has the host agent's model do the review: no extra key and no extra data recipient. Default to delegate mode unless the project has approved OCR's provider.
+- [ ] Scope: `ocr review` (staged, unstaged and untracked changes), `ocr review --from main --to <branch>`, `ocr review --commit <sha>`, `ocr scan --path <dir>` for whole files with no diff. For agents, use `--format json --output result.json` and read the file.
+- [ ] Triage every comment: fix the real ones and list the dismissed ones with a one-line reason. Never bulk-apply.
+- [ ] The tool trades recall for precision (its authors' benchmark: fewer false alarms than a general agent, but it misses more). A clean OCR run is not evidence that the change has no bugs.
+- [ ] Telemetry is off unless `OCR_ENABLE_TELEMETRY=1`. Keep `OCR_CONTENT_LOGGING` unset on confidential code.
+- [ ] Use one automated reviewer per change (OCR or the host's built-in review), not both by default; running both doubles the cost without adding a fresh-context check.
+
+### 8b. Security scanning — openai/codex-security
+
+Finds, validates and patches vulnerabilities; drafts `SECURITY.md`; saves threat models; exports SARIF, JSON and CSV.
+
+- [ ] Prerequisites: Node 22.13+ (22.x), 24.x or 26.x; Python 3.10+ (3.10 also needs `tomli`). CLI: `npm install --global @openai/codex-security`, then `cs login` (or `OPENAI_API_KEY` / `CODEX_API_KEY` in CI). If `cs` clashes with another command, use `codex-security`.
+- [ ] Agent integration: the full plugin (the `$security-scan`, `$fix-finding` and other workflow skills) runs in Codex only. In Claude Code and other agents, call the CLI. `cs skills add --scope project` installs CLI guidance only, and `cs mcp add` exposes only a read-only `info` tool. Discover commands with `cs --llms`.
+- [ ] Data: source code goes to the model provider (OpenAI by default; Amazon Bedrock, OpenRouter, Fireworks AI and others are supported). On client code, confirm the provider first (§0). Bedrock keeps traffic inside the client's AWS account.
+- [ ] Cost: always pass `--max-cost <USD>`. In-flight requests can overshoot it, and deep scans cost more than standard ones. Scope down with `--path`, `--diff origin/main` (committed changes) or `--working-tree` (local changes).
+- [ ] Turn off Codex usage analytics with `--codex analytics.enabled=false`. Model-request attribution metadata is still sent.
+- [ ] Findings: validate before fixing (`cs validate findings.json`). Patches from `cs patch --scan <id>` go through normal code review; confirm with `cs verify-fix --scan <id>`. Read each report's coverage limits and exclusions; never claim the code is "secure" from a clean scan.
+- [ ] CI: `codex-security scan . --diff origin/main --json --fail-on-severity high --output-dir <tmp>`. Exit 0 = pass, 1 = policy violation (keep the job failed), 2 = runtime error (skip export). Export SARIF with `codex-security export <results-dir> --source-root . --output results.sarif`. In GitHub Actions, pin the Action to the reviewed distribution commit SHA from its release; never pin it to a tag.
+- [ ] `SECURITY.md`: `cs policy .` writes a draft outside the repo. A human reviews it and copies only `SECURITY.md` into place, keeping any existing vulnerability-reporting instructions. Threat-model and architecture artefacts stay out of the repo.
+- [ ] Local pre-commit hook (`codex-security install-hook <repo>`) is optional convenience; enforcement belongs in required CI.
+- [ ] Some security requests are refused unless the account has Trusted Access for Cyber. A refusal stops a deep scan; report it as a coverage gap, not a pass.
+
+## 9. Browser verification — ChromeDevTools/chrome-devtools-mcp
+
+Applies when: the agent must see a web UI change working, measure performance, audit accessibility, or debug console and network issues in a real Chrome.
+
+- [ ] Prerequisites: Node LTS, current stable Chrome (Chrome for Testing also supported).
+- [ ] Claude Code: `/plugin marketplace add ChromeDevTools/chrome-devtools-mcp`, `/plugin install chrome-devtools-mcp@chrome-devtools-plugins` (MCP server plus skills: `a11y-debugging`, `debug-optimize-lcp`, `memory-leak-debugging`, `cookie-debugging` and others). MCP only: `claude mcp add chrome-devtools --scope user npx chrome-devtools-mcp@latest`. When updating the server, update the skills too; outdated skills reference changed tools.
+- [ ] Start with `--isolated` (a temporary profile, deleted on close). The default profile (`~/.cache/chrome-devtools-mcp/chrome-profile`) keeps cookies and logins across sessions. Never use `--autoConnect` or `--browserUrl` to attach to your everyday browser: every logged-in session becomes readable by the model.
+- [ ] Usage statistics are on by default. Opt out with `--no-usage-statistics` or `CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS=1` (collection is also off when `CI` is set).
+- [ ] Performance tools send the traced URL to Google's CrUX API for field data. Pass `--no-performance-crux` for staging, internal or unreleased URLs; CrUX has no data for them anyway.
+- [ ] Use `--headless` in CI, and `--slim` (a reduced tool set) when only basic navigation is needed (§6).
+- [ ] Evidence for §0: a screenshot, the console showing no new errors, and trace numbers (LCP, INP, CLS) count as proof that a UI change works. A trace is lab data; field data exists only for public URLs with real traffic.
+
+## 10. Ad-hoc tunnels — tailscale/tailcat
+
+Applies when: the agent or user needs to reach a local port, shell or files on another machine (a colleague's laptop, a box behind NAT) without a Tailscale account or a VPN. It works like netcat over Tailscale's encrypted data plane, needs no root, and leaves routes and DNS untouched.
+
+Not for production, CI or anything a product depends on: there are no API, CLI or wire-format stability promises, and the free public DERP relays are rate-limited, carry no SLA, and access can be revoked.
+
+- [ ] Install: see the repo's INSTALL.md (Homebrew, Scoop, .deb/.rpm, Nix, conda-forge, container image, Go source).
+- [ ] The agent asks the user before starting any tailcat server: it opens access to the machine.
+- [ ] A tailcat address is a bearer secret (it embeds a pre-shared key). Never commit it, write it to logs, PRs or issues, or publish it in a DNS TXT record unless the server also restricts clients with `--allow` and/or `--ssh-authorized-keys`.
+- [ ] Keep the default ephemeral keys: each run gets a fresh address that dies with the process. Avoid creating a saved key named `default`, because plain `tailcat` then reuses it silently. If a stable address is needed, use a named key and restrict it with `--allow`.
+- [ ] Expose the minimum: `tailcat serve <port>` for one port, or a port mapping for one LAN device. Not `serve all`, and not `exit-node` (that exposes the whole network).
+- [ ] Never run `no-auth-ssh` or `exec` for anyone but yourself. With `no-auth-ssh` the address is a shell on the machine.
+- [ ] File drop boxes (`tailcat recv <dir>`) are write-only; `--accept-dirs` is an explicit opt-in.
+- [ ] Keep pre-shared keys on (the default). `--psk=false` exists only for clients from v0.5.0 and earlier and removes post-quantum protection.
+- [ ] Threat model: designed for one person running both ends, not yet hardened between mutually untrusting parties. Do not accept tailcat addresses from untrusted sources in automation.
+- [ ] Stop the server when done. For sustained use, run your own DERP relay rather than the public ones.
+
+## 11. Provenance and corrections to the collected tips
 
 - FAQ schema: claim "Google stopped showing FAQ rich results in May 2026" is correct; deprecation notice dated 2026-05-08 states the feature stopped appearing from 2026-05-07; docs removed 2026-06-15.
 - "Only use robots.txt and noindex to block pages": incomplete; the two conflict when combined on one URL (see 4a).
@@ -236,9 +302,13 @@ Purpose: models default to legacy patterns and heavy JS because training data is
 - EGM: real Google repo (Apache-2.0, "not an officially supported Google product"); review step aborts without fresh-subagent support.
 - TokenEconomizer: real Microsoft repo; narrow supported version ranges; savings are self-reported.
 - Modern Web Guidance: real GoogleChrome repo (plugin v1.0.0; skill version 2026_11_09 when checked). The eval uplift (e.g. Claude Code on Opus 5.5: 57 % → 88 % pass on 215 tasks, 2026-11-08) is self-reported, on the authors' own apps and graders. The only telemetry opt-out, `DISABLE_TELEMETRY`, was confirmed in the CLI source (`telemetry/clearcut-logger.ts`).
+- Open Code Review: real Alibaba repo (Apache-2.0, npm 1.13.9 when checked). The benchmark (AACR-Bench: higher precision, lower recall, about 1/9 of the tokens versus Claude Code on the same model) is the authors' own. Telemetry is off by default, confirmed in `internal/telemetry/config.go`.
+- Codex Security: real OpenAI repo (Apache-2.0, npm 0.10.0 when checked). The workflow-skill plugin targets Codex; other agents get CLI access only. The analytics opt-out and the remaining attribution metadata are from the CLI reference.
+- Chrome DevTools MCP: real ChromeDevTools repo (Apache-2.0, npm 1.13.0 when checked). The default-on usage statistics and CrUX URL lookups, and the persistent default profile, are from its README and configuration guide.
+- Tailcat: real Tailscale repo (BSD-3-Clause, v0.7.0 released 2026-09-20, open-sourced August 2026). No stability promises; its SECURITY.md describes a self-use threat model.
 - Experience C (Stripe card limit): feasible via `card_fingerprint`; custom Radar rules are plan-gated, a DB-side check is not.
 - Experience D (phone numbers): valid but introduces SMS pumping fraud exposure.
 - Experience F (timeout, require JS, TLS fingerprinting): directionally sound; the timeout tactic is anecdotal.
 - Experience G (game to redeem): friction, not a control.
 
-Sources: https://github.com/github/spec-kit · https://code.claude.com/docs/en/advisor · https://github.com/google/elephant-goldfish-model · https://github.com/microsoft/TokenEconomizer · https://developers.google.com/search/docs/appearance/structured-data/faqpage · https://docs.stripe.com/radar/rules · https://docs.stripe.com/radar/rules/supported-attributes · https://developers.cloudflare.com/turnstile/ · https://code.claude.com/docs/en/memory · https://github.com/GoogleChrome/modern-web-guidance · https://github.com/GoogleChrome/modern-web-guidance-src
+Sources: https://github.com/github/spec-kit · https://code.claude.com/docs/en/advisor · https://github.com/google/elephant-goldfish-model · https://github.com/microsoft/TokenEconomizer · https://developers.google.com/search/docs/appearance/structured-data/faqpage · https://docs.stripe.com/radar/rules · https://docs.stripe.com/radar/rules/supported-attributes · https://developers.cloudflare.com/turnstile/ · https://code.claude.com/docs/en/memory · https://github.com/GoogleChrome/modern-web-guidance · https://github.com/GoogleChrome/modern-web-guidance-src · https://github.com/alibaba/open-code-review · https://github.com/openai/codex-security · https://github.com/ChromeDevTools/chrome-devtools-mcp · https://github.com/tailscale/tailcat
