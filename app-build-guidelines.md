@@ -9,7 +9,7 @@ Audience: any coding agent (Claude Code, Cowork, Codex, Copilot CLI, etc.).
 - [ ] A section's "Applies when" line is the trigger. If the trigger is not met, the section is inert.
 - [ ] Project-level instructions (CLAUDE.md, AGENTS.md, CLAUDE.local.md) override this file where they conflict.
 - [ ] Never report a checklist item as done without evidence (command output, diff, URL response). "Skip (N/A)" with a one-line reason is acceptable; silent omission is not.
-- [ ] Third-party agent tools (§7–§10): know what each sends off the machine (source code, URLs, search queries, usage statistics). On client or confidential projects, turn off optional telemetry, and ask the user before a tool sends source code to a model provider the project has not already approved.
+- [ ] Third-party agent tools (§7–§11): know what each sends off the machine (source code, URLs, search queries, usage statistics). On client or confidential projects, turn off optional telemetry, and ask the user before a tool sends source code to a model provider the project has not already approved.
 
 ### Install locations (verified against Claude Code docs, 2026-11)
 
@@ -42,6 +42,7 @@ paths:
 | 8 Code review and security scanning | Before merging a non-trivial change; before a release; changes touching auth, input handling, secrets or dependencies |
 | 9 Browser verification (chrome-devtools-mcp) | Checking a web UI change in a real browser, measuring performance, or debugging console/network issues |
 | 10 Ad-hoc tunnels (tailcat) | Reaching a local port, shell or files on another machine without a VPN; never for production or CI |
+| 11 Design ↔ code with Google Stitch | The project designs UI in Google Stitch, or the user asks to turn Stitch screens into code or existing code into Stitch designs |
 
 ## 2. Design-first workflow
 
@@ -58,6 +59,7 @@ Core rule: the agent with full context (elephant) drafts; fresh-context reviewer
 - [ ] Review with fresh subagents that receive only the draft + referenced files, never the conversation. Review for: hidden assumptions, unclear requirements, fit with existing code, implementation risk, test plan.
 - [ ] Resolve: human decides which findings to address. Record decisions in the draft.
 - [ ] Save approved spec under `docs/designs/`. Implement only after approval.
+- [ ] If the UI is designed in Stitch (§11), reference the Stitch project ID and `.stitch/DESIGN.md` in the draft so reviewers see the same design source.
 - [ ] If the session cannot spawn fresh subagents, say so and stop the review step; do not self-review and call it a goldfish review.
 - [ ] Install (Claude Code): `claude plugin marketplace add google/elephant-goldfish-model` then `claude plugin install egm@egm`; commands are `/egm:egm-brainstorm`, `/egm:egm-draft`, `/egm:egm-review`, `/egm:egm-resolve`. Codex: `codex plugin marketplace add google/elephant-goldfish-model`, `codex plugin add egm@egm`.
 - [ ] Without the plugin, emulate: write the two documents, then launch a `general-purpose` subagent with the prompt "You have no prior context. Review this design document and the files it references. List assumptions, ambiguities, risks, missing tests. Do not edit anything."
@@ -292,7 +294,43 @@ Not for production, CI or anything a product depends on: there are no API, CLI o
 - [ ] Threat model: designed for one person running both ends, not yet hardened between mutually untrusting parties. Do not accept tailcat addresses from untrusted sources in automation.
 - [ ] Stop the server when done. For sustained use, run your own DERP relay rather than the public ones.
 
-## 11. Provenance and corrections to the collected tips
+## 11. Design ↔ code with Google Stitch — google-labs-code/stitch-skills
+
+Applies when: the project designs UI in Google Stitch, or the user asks to turn Stitch screens into code or existing code into a Stitch design. Inert otherwise.
+
+The plugins:
+
+- `stitch-design`: generate or edit screens, manage a design system from `DESIGN.md`, extract `DESIGN.md` or static HTML from code, upload to Stitch.
+- `stitch-build`: React components, React Native, shadcn/ui, a React + Vite dashboard, Remotion walkthrough videos.
+- `stitch-utilities`: prompt enhancement, `DESIGN.md` generation, a multi-page generation loop.
+
+Google Labs project, explicitly "not an officially supported Google product", version 0.1.x.
+
+### 11a. Install
+
+- [ ] Prerequisite: the Stitch MCP server, registered per the official setup page (stitch.withgoogle.com/docs/mcp/setup). Every skill depends on it. Auth is a Stitch API key sent as the `X-Goog-Api-Key` header to `stitch.googleapis.com`.
+- [ ] Claude Code (installs into the current project): `npx plugins add google-labs-code/stitch-skills --scope project --target claude-code`. Codex: `codex plugin marketplace add google-labs-code/stitch-skills --ref main`, then install `stitch-design`, `stitch-build` and/or `stitch-utilities`. Selective install: `npx skills add google-labs-code/stitch-skills`. Skills depend on each other (`code-to-design` chains three others), so install the whole plugin unless you track the dependencies yourself.
+- [ ] Skills ship executable scripts (Puppeteer snapshot, upload, fetch, validation) and run with `Bash` allowed. Read the scripts of the skills you install before first use, as you would any third-party code.
+- [ ] Project-scope install writes skill files into the repo. Decide whether to commit them (pinned and reviewable) or gitignore them (each developer installs their own); do not leave them untracked by accident.
+
+### 11b. Credentials
+
+- [ ] The API key lives in your agent's MCP config (`~/.claude.json` for Claude Code user scope, `.mcp.json` for project scope). Never commit a config that contains it; gitignore `.mcp.json` if the key is in it.
+- [ ] `upload-to-stitch` tells the agent to read the key from that config and pass it as `--api-key <key>` on the command line. That puts the key in the transcript and shell history. Keep it in an environment variable and pass `--api-key "$STITCH_API_KEY"`, so the shell expands it and the transcript shows only the variable name.
+- [ ] `extract-static-html --auth-script` example hardcodes a username and password. Use a dedicated test account, read its credentials from environment variables, and never commit the auth script with secrets in it.
+
+### 11c. Data leaving the machine
+
+- [ ] `code-to-design`, `extract-static-html` + `upload-to-stitch` send rendered HTML (with CSS and images inlined) and a `DESIGN.md` derived from your source to Google Stitch. On client or confidential projects this is source-derived data leaving the machine: ask first (§0).
+- [ ] Snapshot pages with seed or demo data, never real user data. A snapshot of an authenticated page contains whatever that page shows.
+
+### 11d. Using the output
+
+- [ ] Generated components are a starting point. They still go through §7 (modern web guidance), §8a (review) and §9 (browser check), plus the accessibility items in §4b, before they count as done.
+- [ ] Keep one source of truth for design tokens: `.stitch/DESIGN.md`, kept in sync with the code's theme. When code and Stitch diverge, say which one wins before syncing ("sync the app to the latest Stitch project" overwrites code).
+- [ ] The `remotion` skill depends on Remotion, which has its own licence and needs a paid company licence for larger organisations; check remotion.dev/license before using it on company work.
+
+## 12. Provenance and corrections to the collected tips
 
 - FAQ schema: claim "Google stopped showing FAQ rich results in May 2026" is correct; deprecation notice dated 2026-05-08 states the feature stopped appearing from 2026-05-07; docs removed 2026-06-15.
 - "Only use robots.txt and noindex to block pages": incomplete; the two conflict when combined on one URL (see 4a).
@@ -306,9 +344,10 @@ Not for production, CI or anything a product depends on: there are no API, CLI o
 - Codex Security: real OpenAI repo (Apache-2.0, npm 0.10.0 when checked). The workflow-skill plugin targets Codex; other agents get CLI access only. The analytics opt-out and the remaining attribution metadata are from the CLI reference.
 - Chrome DevTools MCP: real ChromeDevTools repo (Apache-2.0, npm 1.13.0 when checked). The default-on usage statistics and CrUX URL lookups, and the persistent default profile, are from its README and configuration guide.
 - Tailcat: real Tailscale repo (BSD-3-Clause, v0.7.0 released 2026-09-20, open-sourced August 2026). No stability promises; its SECURITY.md describes a self-use threat model.
+- Stitch Skills: real google-labs-code repo (Apache-2.0, "not an officially supported Google product", SECURITY.md supports 0.1.x; last push 2026-08-17 when checked). The API-key-on-command-line pattern and the hardcoded example credentials are from the skills' own SKILL.md and scripts. The MCP registration details (key from Stitch settings, the `X-Goog-Api-Key` header) come from third-party guides, because the official setup page renders only with JS; verify them there before relying on them.
 - Experience C (Stripe card limit): feasible via `card_fingerprint`; custom Radar rules are plan-gated, a DB-side check is not.
 - Experience D (phone numbers): valid but introduces SMS pumping fraud exposure.
 - Experience F (timeout, require JS, TLS fingerprinting): directionally sound; the timeout tactic is anecdotal.
 - Experience G (game to redeem): friction, not a control.
 
-Sources: https://github.com/github/spec-kit · https://code.claude.com/docs/en/advisor · https://github.com/google/elephant-goldfish-model · https://github.com/microsoft/TokenEconomizer · https://developers.google.com/search/docs/appearance/structured-data/faqpage · https://docs.stripe.com/radar/rules · https://docs.stripe.com/radar/rules/supported-attributes · https://developers.cloudflare.com/turnstile/ · https://code.claude.com/docs/en/memory · https://github.com/GoogleChrome/modern-web-guidance · https://github.com/GoogleChrome/modern-web-guidance-src · https://github.com/alibaba/open-code-review · https://github.com/openai/codex-security · https://github.com/ChromeDevTools/chrome-devtools-mcp · https://github.com/tailscale/tailcat
+Sources: https://github.com/github/spec-kit · https://code.claude.com/docs/en/advisor · https://github.com/google/elephant-goldfish-model · https://github.com/microsoft/TokenEconomizer · https://developers.google.com/search/docs/appearance/structured-data/faqpage · https://docs.stripe.com/radar/rules · https://docs.stripe.com/radar/rules/supported-attributes · https://developers.cloudflare.com/turnstile/ · https://code.claude.com/docs/en/memory · https://github.com/GoogleChrome/modern-web-guidance · https://github.com/GoogleChrome/modern-web-guidance-src · https://github.com/alibaba/open-code-review · https://github.com/openai/codex-security · https://github.com/ChromeDevTools/chrome-devtools-mcp · https://github.com/tailscale/tailcat · https://github.com/google-labs-code/stitch-skills
